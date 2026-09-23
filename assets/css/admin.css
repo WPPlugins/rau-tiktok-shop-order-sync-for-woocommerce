@@ -1,0 +1,78 @@
+/**
+ * TikTok Shop Orders Sync — admin styles.
+ */
+
+.rau-tos-wrap .nav-tab-wrapper { margin-bottom: 1.5rem; }
+.rau-tos-wrap h2.title { margin-top: 2rem; }
+.rau-tos-actions .button { margin-right: .35rem; margin-bottom: .35rem; }
+
+/* Getting-started steps */
+.rau-tos-steps {
+	background: #fff;
+	border: 1px solid #dcdcde;
+	border-left: 4px solid #000;
+	border-radius: 4px;
+	padding: 1rem 1.5rem;
+	margin: 1rem 0 1.5rem;
+	max-width: 860px;
+}
+.rau-tos-steps h2 { margin-top: .25rem; font-size: 1.05rem; }
+.rau-tos-steps ol { margin-left: 1.2rem; }
+.rau-tos-steps li { margin-bottom: .5rem; }
+.rau-tos-steps code {
+	display: inline-block;
+	background: #f6f7f7;
+	padding: .2rem .45rem;
+	border-radius: 3px;
+	font-size: 12px;
+	word-break: break-all;
+}
+
+/* Log level pills */
+.rau-tos-pill {
+	display: inline-block;
+	padding: 2px 10px;
+	border-radius: 20px;
+	font-size: 11px;
+	font-weight: 600;
+	text-transform: uppercase;
+	letter-spacing: .3px;
+	line-height: 1.7;
+	background: #f0f0f1;
+	color: #50575e;
+}
+.rau-tos-pill--success { background: #edfaef; color: #007017; }
+.rau-tos-pill--info    { background: #e5f0fa; color: #0a4b78; }
+.rau-tos-pill--warning { background: #fcf9e8; color: #8a6116; }
+.rau-tos-pill--error   { background: #fcf0f1; color: #8a2424; }
+
+/* Log table */
+.rau-tos-log details { margin-top: .4rem; }
+.rau-tos-log summary { cursor: pointer; color: #2271b1; font-size: 12px; }
+.rau-tos-log pre {
+	background: #f6f7f7;
+	border: 1px solid #dcdcde;
+	border-radius: 4px;
+	padding: .75rem;
+	margin: .5rem 0 0;
+	max-height: 320px;
+	overflow: auto;
+	font-size: 11px;
+	white-space: pre-wrap;
+	word-break: break-word;
+}
+
+/* Orders list badge */
+.rau-tos-badge {
+	display: inline-block;
+	padding: 2px 9px;
+	border-radius: 12px;
+	background: #111;
+	color: #fff;
+	font-size: 10px;
+	font-weight: 600;
+	letter-spacing: .3px;
+}
+
+.rau-tos-ok  { color: #007017; font-weight: 600; }
+.rau-tos-bad { color: #8a2424; font-weight: 600; }
