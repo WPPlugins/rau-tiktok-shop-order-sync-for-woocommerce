@@ -4,7 +4,7 @@ Tags: tiktok shop, tiktok, order sync, inventory sync, marketplace integration
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -150,10 +150,19 @@ Uninstalling removes the plugin's settings, its cached SKU map and its sync log 
 
 == Changelog ==
 
+= 1.0.1 =
+* Fix: API errors now show TikTok's exact error code and message (and log the request ID) instead of a generic "authorisation has expired" notice.
+* Fix: the plugin no longer reports "connected" when the shop lookup right after authorisation fails.
+* Fix: "Test connection" now fails clearly when the authorised account has no shops.
+* New: a rejected access token is refreshed once automatically before the request fails.
+
 = 1.0.0 =
 * Initial release: verified TikTok Shop request signing, OAuth token handling with auto-refresh, order import with status mapping, package shipping with tracking, shipping label retrieval, SKU-mapped stock push, sync log, status screen, dashboard widget, HPOS support.
 
 == Upgrade Notice ==
+
+= 1.0.1 =
+Clearer connection error messages, with TikTok's exact error code for troubleshooting.
 
 = 1.0.0 =
 First release.

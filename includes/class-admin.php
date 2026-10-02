@@ -218,8 +218,11 @@ class Admin {
 			case 'test':
 				$result = $client->get_authorized_shops();
 				if ( is_wp_error( $result ) ) {
-					Logger::error( 'api', $result->get_error_message() );
 					$this->redirect( 'test_failed', $result->get_error_message() );
+				}
+				if ( empty( $result ) ) {
+					Logger::error( 'api', __( 'Authorised, but TikTok returned no shops for this account.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) );
+					$this->redirect( 'test_failed', __( 'Authorised, but no shops were returned.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) );
 				}
 				Logger::success( 'api', __( 'Connection test succeeded.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) );
 				$this->redirect( 'test_ok' );
@@ -343,18 +346,40 @@ class Admin {
 		// Immediately resolve the shop_cipher — most endpoints need it.
 		$client->reload();
 		$shops = $client->get_authorized_shops();
-		if ( ! is_wp_error( $shops ) && ! empty( $shops[0] ) ) {
-			$shop = $shops[0];
-			Settings::update(
-				array(
-					'shop_cipher' => isset( $shop['cipher'] ) ? sanitize_text_field( $shop['cipher'] ) : '',
-					'shop_id'     => isset( $shop['id'] ) ? sanitize_text_field( $shop['id'] ) : '',
-					'shop_name'   => isset( $shop['name'] ) ? sanitize_text_field( $shop['name'] ) : '',
+
+		if ( is_wp_error( $shops ) ) {
+			Logger::error(
+				'auth',
+				sprintf(
+					/* translators: %s: error message */
+					__( 'Authorised, but the shop lookup failed: %s', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
+					$shops->get_error_message()
 				)
 			);
+			$this->redirect( 'oauth_failed', $shops->get_error_message() );
+		}
+		if ( empty( $shops[0] ) ) {
+			Logger::error( 'auth', __( 'Authorised, but TikTok returned no shops for this account.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) );
+			$this->redirect( 'oauth_failed', __( 'No shops are linked to the account that approved the app. Authorise with the shop\'s seller account.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) );
 		}
 
-		Logger::success( 'auth', __( 'TikTok Shop connected.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) );
+		$shop = $shops[0];
+		Settings::update(
+			array(
+				'shop_cipher' => isset( $shop['cipher'] ) ? sanitize_text_field( $shop['cipher'] ) : '',
+				'shop_id'     => isset( $shop['id'] ) ? sanitize_text_field( $shop['id'] ) : '',
+				'shop_name'   => isset( $shop['name'] ) ? sanitize_text_field( $shop['name'] ) : '',
+			)
+		);
+
+		Logger::success(
+			'auth',
+			sprintf(
+				/* translators: %s: shop name */
+				__( 'TikTok Shop connected: %s', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
+				isset( $shop['name'] ) ? $shop['name'] : '—'
+			)
+		);
 		$this->redirect( 'connected' );
 	}
 

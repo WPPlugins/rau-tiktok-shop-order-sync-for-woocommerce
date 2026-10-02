@@ -86,9 +86,10 @@ class ApiClient {
 	 * @param array  $params     Extra query parameters.
 	 * @param array  $body       Body payload (encoded to JSON).
 	 * @param bool   $with_shop  Append the shop_cipher parameter.
+	 * @param bool   $retry_auth Refresh the token once and retry when TikTok rejects it.
 	 * @return array|\WP_Error Decoded response `data`, or WP_Error.
 	 */
-	public function request( $method, $path, array $params = array(), ?array $body = null, $with_shop = true ) {
+	public function request( $method, $path, array $params = array(), ?array $body = null, $with_shop = true, $retry_auth = true ) {
 		if ( empty( $this->s['app_key'] ) || empty( $this->s['app_secret'] ) ) {
 			return new \WP_Error( 'rau_tos_no_app', __( 'TikTok Shop App Key or App Secret is missing.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) );
 		}
@@ -163,30 +164,80 @@ class ApiClient {
 		$raw  = wp_remote_retrieve_body( $response );
 		$data = json_decode( $raw, true );
 
+		$http_status = (int) wp_remote_retrieve_response_code( $response );
+
 		if ( ! is_array( $data ) ) {
-			return new \WP_Error( 'rau_tos_bad_json', __( 'TikTok Shop returned a response that could not be read.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) );
+			$message = sprintf(
+				/* translators: %d: HTTP status code */
+				__( 'TikTok Shop returned a response that could not be read (HTTP %d).', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
+				$http_status
+			);
+			Logger::error(
+				'api',
+				$message,
+				array(
+					'reference' => $path,
+					'detail'    => array(
+						'http_status' => $http_status,
+						'body'        => substr( (string) $raw, 0, 500 ),
+					),
+				)
+			);
+			return new \WP_Error( 'rau_tos_bad_json', $message );
 		}
 
 		// TikTok reports failures in the payload: code 0 means success.
 		$api_code = isset( $data['code'] ) ? (int) $data['code'] : 0;
 		if ( 0 !== $api_code ) {
-			$message = ! empty( $data['message'] ) ? $data['message'] : __( 'TikTok Shop returned an error.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+			$raw_message = ! empty( $data['message'] ) ? (string) $data['message'] : '';
+			$request_id  = ! empty( $data['request_id'] ) ? (string) $data['request_id'] : '';
+			$is_token    = in_array( $api_code, array( 105000, 105001, 105002, 36004003 ), true );
 
-			// Token problems deserve a clear, actionable message.
-			if ( in_array( $api_code, array( 105000, 105001, 105002, 36004003 ), true )
-				|| false !== stripos( $message, 'access token' ) ) {
-				$message = __( 'Your TikTok Shop authorisation has expired. Reconnect the shop.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+			// A rejected token: refresh once and retry before giving up.
+			if ( $is_token && $retry_auth && ! empty( $this->s['refresh_token'] ) ) {
+				$refreshed = $this->refresh_token();
+				if ( ! is_wp_error( $refreshed ) ) {
+					return $this->request( $method, $path, $params, $body, $with_shop, false );
+				}
 			}
-			if ( false !== stripos( $message, 'signature' ) ) {
-				$message = __( 'TikTok Shop rejected the request signature — check the App Key and App Secret.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+
+			if ( $is_token ) {
+				$hint = __( 'TikTok Shop rejected the access token. Check that your app has the required API scopes and that the shop\'s seller account approved it, then reconnect.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+			} elseif ( false !== stripos( $raw_message, 'sign' ) ) {
+				$hint = __( 'TikTok Shop rejected the request signature — check the App Key and App Secret.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+			} else {
+				$hint = __( 'TikTok Shop returned an error.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
 			}
+
+			$message = sprintf(
+				/* translators: 1: friendly hint, 2: TikTok error code, 3: TikTok error message */
+				__( '%1$s (TikTok code %2$d: %3$s)', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
+				$hint,
+				$api_code,
+				$raw_message
+			);
+
+			Logger::error(
+				'api',
+				$message,
+				array(
+					'reference' => $path,
+					'detail'    => array(
+						'code'        => $api_code,
+						'message'     => $raw_message,
+						'request_id'  => $request_id,
+						'http_status' => $http_status,
+					),
+				)
+			);
 
 			return new \WP_Error(
 				'rau_tos_api_' . $api_code,
 				$message,
 				array(
-					'code' => $api_code,
-					'path' => $path,
+					'code'       => $api_code,
+					'path'       => $path,
+					'request_id' => $request_id,
 				)
 			);
 		}
