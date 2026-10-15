@@ -18,6 +18,7 @@ class Scheduler {
 	const HOOK_STOCK  = 'rau_tos_push_stock';
 	const HOOK_TOKEN  = 'rau_tos_refresh_token';
 	const HOOK_PRUNE  = 'rau_tos_prune_logs';
+	const HOOK_STOCK_BATCH = 'rau_tos_push_stock_batch';
 	const GROUP       = 'rau-tos';
 
 	/**
@@ -30,6 +31,7 @@ class Scheduler {
 		add_action( self::HOOK_STOCK, array( $this, 'run_stock' ) );
 		add_action( self::HOOK_TOKEN, array( $this, 'run_token' ) );
 		add_action( self::HOOK_PRUNE, array( $this, 'run_prune' ) );
+		add_action( self::HOOK_STOCK_BATCH, array( $this, 'run_stock_batch' ) );
 
 		add_filter( 'cron_schedules', array( $this, 'cron_schedules' ) );
 		add_action( 'init', array( $this, 'ensure_scheduled' ), 20 );
@@ -121,7 +123,7 @@ class Scheduler {
 	 * @return void
 	 */
 	public function unschedule_all() {
-		foreach ( array( self::HOOK_ORDERS, self::HOOK_STOCK, self::HOOK_TOKEN, self::HOOK_PRUNE ) as $hook ) {
+		foreach ( array( self::HOOK_ORDERS, self::HOOK_STOCK, self::HOOK_TOKEN, self::HOOK_PRUNE, self::HOOK_STOCK_BATCH ) as $hook ) {
 			if ( $this->has_as() && function_exists( 'as_unschedule_all_actions' ) ) {
 				as_unschedule_all_actions( $hook, array(), self::GROUP );
 			}
@@ -176,7 +178,62 @@ class Scheduler {
 			return;
 		}
 		$stock = new StockSync();
-		$stock->run();
+		$stock->run( 'scheduled' );
+	}
+
+	/**
+	 * Continue a stock push that did not fit in one batch.
+	 *
+	 * @return void
+	 */
+	public function run_stock_batch() {
+		if ( ! Settings::is_ready() ) {
+			return;
+		}
+		$stock = new StockSync();
+		$stock->run( 'batch' );
+	}
+
+	/**
+	 * Queue the next stock batch (once).
+	 *
+	 * @return void
+	 */
+	public static function queue_stock_batch() {
+		$delay = (int) apply_filters( 'rau_tos_stock_batch_delay', 30 );
+
+		if ( function_exists( 'as_schedule_single_action' ) && function_exists( 'as_get_scheduled_actions' ) && class_exists( 'ActionScheduler_Store' ) ) {
+			// Check pending actions only: the batch calling this is itself still "running".
+			$pending = as_get_scheduled_actions(
+				array(
+					'hook'     => self::HOOK_STOCK_BATCH,
+					'group'    => self::GROUP,
+					'status'   => \ActionScheduler_Store::STATUS_PENDING,
+					'per_page' => 1,
+				),
+				'ids'
+			);
+			if ( empty( $pending ) ) {
+				as_schedule_single_action( time() + $delay, self::HOOK_STOCK_BATCH, array(), self::GROUP );
+			}
+			return;
+		}
+
+		if ( ! wp_next_scheduled( self::HOOK_STOCK_BATCH ) ) {
+			wp_schedule_single_event( time() + $delay, self::HOOK_STOCK_BATCH );
+		}
+	}
+
+	/**
+	 * Drop any queued stock batch.
+	 *
+	 * @return void
+	 */
+	public static function clear_stock_batch() {
+		if ( function_exists( 'as_unschedule_all_actions' ) ) {
+			as_unschedule_all_actions( self::HOOK_STOCK_BATCH, array(), self::GROUP );
+		}
+		wp_clear_scheduled_hook( self::HOOK_STOCK_BATCH );
 	}
 
 	/**

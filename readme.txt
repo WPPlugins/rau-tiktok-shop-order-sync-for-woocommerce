@@ -4,7 +4,7 @@ Tags: tiktok shop, tiktok, order sync, inventory sync, marketplace integration
 Requires at least: 5.8
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -12,7 +12,7 @@ Import TikTok Shop orders into WooCommerce as native orders, mark packages shipp
 
 == Description ==
 
-Selling on **TikTok Shop** and running a **WooCommerce** store shouldn't mean working in two dashboards. This plugin brings TikTok Shop orders into WooCommerce as native orders and lets you complete fulfilment without leaving wp-admin.
+Selling on **TikTok Shop** and running a **WooCommerce** store shouldn't mean working in two dashboards. [RAU TikTok Shop Order Sync for WooCommerce](https://rajaamanullah.com/product/tiktok-shop-orders-sync-for-woocommerce/) brings TikTok Shop orders into WooCommerce as native orders and lets you complete fulfilment without leaving wp-admin.
 
 Orders-first and deliberately lightweight — it syncs orders, shipments and stock, and leaves listing and content management to TikTok Seller Center.
 
@@ -40,6 +40,10 @@ It talks to the TikTok Shop Open API directly using your own app credentials, so
 * Rate-limit aware with backoff; Action Scheduler when available, WP-Cron otherwise.
 * App Secret and tokens are stored encrypted and never written to the log.
 * Translation-ready.
+
+= Documentation and support =
+
+Documentation, setup guides and support are available on the developer's website: [rajaamanullah.com](https://rajaamanullah.com/). For questions about this plugin, visit the [plugin page](https://rajaamanullah.com/product/tiktok-shop-orders-sync-for-woocommerce/) or use the wordpress.org support forum.
 
 = Disclaimer =
 
@@ -111,7 +115,7 @@ By seller SKU. Your WooCommerce SKU must equal the seller SKU on the TikTok list
 
 = Why do some SKUs get skipped during stock sync? =
 
-TikTok addresses inventory by product ID plus SKU ID, so the plugin builds a seller-SKU map from your TikTok catalogue and caches it for a day. SKUs with no TikTok match are skipped. Use **Clear cached SKU map** after adding new listings.
+TikTok addresses inventory by product ID plus SKU ID, so the plugin builds a seller-SKU map from your TikTok catalogue and caches it for a day. SKUs with no TikTok match are skipped. Each stock push writes a Sync log entry that lists every SKU pushed, skipped or failed, so you can see exactly which ones need fixing. Use **Clear cached SKU map** after adding new listings.
 
 = Will it create duplicate orders? =
 
@@ -150,6 +154,13 @@ Uninstalling removes the plugin's settings, its cached SKU map and its sync log 
 
 == Changelog ==
 
+= 1.0.2 =
+* Fix: stock push stopped after the first 150 SKUs on every run, so larger catalogues never synced completely. Every matched SKU is now pushed; big catalogues are processed in background batches that continue where the last one stopped.
+* New: each stock push writes a detailed Sync log entry listing every SKU pushed (with quantity), skipped (no matching TikTok seller SKU) or failed (with TikTok's error), plus products that have no WooCommerce SKU.
+* Fix: "Push stock now" works whenever the shop is connected — the settings checkboxes now only control the hourly schedule.
+* Fix: stock pushes that stop early (not connected, no TikTok products found) are now logged and shown as warnings instead of a silent success notice.
+* Fix: activation no longer creates the database table; it is created on the next admin page load.
+
 = 1.0.1 =
 * Fix: API errors now show TikTok's exact error code and message (and log the request ID) instead of a generic "authorisation has expired" notice.
 * Fix: the plugin no longer reports "connected" when the shop lookup right after authorisation fails.
@@ -160,6 +171,9 @@ Uninstalling removes the plugin's settings, its cached SKU map and its sync log 
 * Initial release: verified TikTok Shop request signing, OAuth token handling with auto-refresh, order import with status mapping, package shipping with tracking, shipping label retrieval, SKU-mapped stock push, sync log, status screen, dashboard widget, HPOS support.
 
 == Upgrade Notice ==
+
+= 1.0.2 =
+Stock sync now pushes every matched SKU (no more 150-SKU stop) and logs each SKU pushed, skipped or failed.
 
 = 1.0.1 =
 Clearer connection error messages, with TikTok's exact error code for troubleshooting.

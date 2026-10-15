@@ -3,7 +3,7 @@
  * Plugin Name:       RAU TikTok Shop Order Sync for WooCommerce
  * Plugin URI:        https://rajaamanullah.com/product/tiktok-orders-sync/
  * Description:       Import TikTok Shop orders into WooCommerce as native orders, ship packages with tracking, download TikTok shipping labels, and push stock back.
- * Version:           1.0.1
+ * Version:           1.0.2
  * Author:            Raja Aman Ullah
  * Author URI:        https://rajaamanullah.com/
  * License:           GPL-2.0-or-later
@@ -23,7 +23,7 @@ defined( 'ABSPATH' ) || exit;
 /* -----------------------------------------------------------------------------
  * Constants
  * -------------------------------------------------------------------------- */
-define( 'RAU_TOS_VERSION', '1.0.1' );
+define( 'RAU_TOS_VERSION', '1.0.2' );
 define( 'RAU_TOS_FILE', __FILE__ );
 define( 'RAU_TOS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'RAU_TOS_URL', plugin_dir_url( __FILE__ ) );
@@ -34,7 +34,7 @@ define( 'RAU_TOS_API_BASE', 'https://open-api.tiktokglobalshop.com' );
 define( 'RAU_TOS_AUTH_BASE', 'https://auth.tiktok-shops.com' );
 define( 'RAU_TOS_API_VERSION', '202309' );
 
-// Free-tier limits (Pro lifts these).
+// Schedule defaults.
 /**
  * How many days of sync log to keep. Filterable, not a restriction.
  */
@@ -107,8 +107,7 @@ add_action(
 register_activation_hook(
 	__FILE__,
 	function () {
-		require_once RAU_TOS_DIR . 'includes/class-logger.php';
-		\RAUTOS\TikTokOrderSync\Logger::install_table();
+		// No database work here: the log table is created on the next admin_init.
 		add_option( 'rau_tos_activated_at', time(), '', false );
 	}
 );
@@ -116,7 +115,7 @@ register_activation_hook(
 register_deactivation_hook(
 	__FILE__,
 	function () {
-		foreach ( array( 'rau_tos_import_orders', 'rau_tos_push_stock', 'rau_tos_refresh_token', 'rau_tos_prune_logs' ) as $hook ) {
+		foreach ( array( 'rau_tos_import_orders', 'rau_tos_push_stock', 'rau_tos_refresh_token', 'rau_tos_prune_logs', 'rau_tos_push_stock_batch' ) as $hook ) {
 			if ( function_exists( 'as_unschedule_all_actions' ) ) {
 				as_unschedule_all_actions( $hook );
 			}

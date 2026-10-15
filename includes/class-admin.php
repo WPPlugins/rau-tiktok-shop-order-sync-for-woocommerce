@@ -253,15 +253,15 @@ class Admin {
 
 			case 'sync_stock':
 				$stock   = new StockSync();
-				$summary = $stock->run();
+				$summary = $stock->run( 'manual' );
+				$levels  = array(
+					Logger::LEVEL_SUCCESS => 'stock',
+					Logger::LEVEL_WARNING => 'stock_warn',
+					Logger::LEVEL_ERROR   => 'stock_error',
+				);
 				$this->redirect(
-					'stock',
-					$summary['message'] ? $summary['message'] : sprintf(
-						/* translators: 1: pushed, 2: skipped */
-						__( '%1$d pushed, %2$d skipped.', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
-						$summary['pushed'],
-						$summary['skipped']
-					)
+					isset( $levels[ $summary['level'] ] ) ? $levels[ $summary['level'] ] : 'stock',
+					$summary['message'] . ' ' . __( 'The Sync log lists every SKU.', 'rau-tiktok-shop-order-sync-for-woocommerce' )
 				);
 				break;
 
@@ -471,6 +471,8 @@ class Admin {
 			'oauth_failed' => array( 'error', __( 'Authorisation failed.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) ),
 			'synced'       => array( 'success', __( 'Order sync finished.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) ),
 			'stock'        => array( 'success', __( 'Stock sync finished.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) ),
+			'stock_warn'   => array( 'warning', __( 'Stock sync needs attention.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) ),
+			'stock_error'  => array( 'error', __( 'Stock sync failed.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) ),
 			'map_cleared'  => array( 'success', __( 'Cached SKU map cleared.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) ),
 			'logs_cleared' => array( 'success', __( 'Log cleared.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) ),
 			'order_failed' => array( 'error', __( 'Action failed.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) ),

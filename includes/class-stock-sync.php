@@ -5,6 +5,10 @@
  * TikTok addresses inventory by product ID + SKU ID, so the seller SKU is
  * mapped once from the product catalogue and cached.
  *
+ * Every matched SKU is pushed. Large catalogues are worked through in
+ * time-boxed batches: the position is saved and a follow-up batch is queued
+ * in the background until the whole catalogue has been sent.
+ *
  * @package RAUTOS\TikTokOrderSync
  */
 
@@ -17,8 +21,14 @@ defined( 'ABSPATH' ) || exit;
  */
 class StockSync {
 
-	const MAP_OPTION  = 'rau_tos_sku_map';
-	const MAX_PER_RUN = 150;
+	const MAP_OPTION    = 'rau_tos_sku_map';
+	const CURSOR_OPTION = 'rau_tos_stock_cursor';
+	const LOCK          = 'rau_tos_stock_running';
+
+	/**
+	 * Most SKUs listed per category in one log entry (keeps log rows small).
+	 */
+	const LIST_LIMIT = 500;
 
 	/**
 	 * API client.
@@ -26,6 +36,13 @@ class StockSync {
 	 * @var ApiClient
 	 */
 	protected $client;
+
+	/**
+	 * Products collected without a WooCommerce SKU ("Name (#ID)").
+	 *
+	 * @var string[]
+	 */
+	protected $no_sku = array();
 
 	/**
 	 * Constructor.
@@ -39,94 +56,264 @@ class StockSync {
 	/**
 	 * Run a stock push.
 	 *
-	 * @return array
+	 * @param string $mode 'manual' (Push stock now — starts from the top),
+	 *                     'batch' (queued follow-up batch) or 'scheduled' (hourly job).
+	 * @return array Summary: pushed, failed, skipped, no_sku, remaining, message, level.
 	 */
-	public function run() {
+	public function run( $mode = 'scheduled' ) {
 		$summary = array(
-			'pushed'  => 0,
-			'skipped' => 0,
-			'failed'  => 0,
-			'message' => '',
+			'pushed'    => 0,
+			'failed'    => 0,
+			'skipped'   => 0,
+			'no_sku'    => 0,
+			'remaining' => 0,
+			'message'   => '',
+			'level'     => Logger::LEVEL_SUCCESS,
 		);
 
-		if ( ! Settings::is_enabled() || 'yes' !== Settings::get( 'stock_enabled' ) ) {
-			$summary['message'] = __( 'Stock sync is disabled.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+		if ( ! Settings::is_ready() ) {
+			$summary['level']   = Logger::LEVEL_WARNING;
+			$summary['message'] = __( 'Connect your TikTok Shop first.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+			if ( 'scheduled' !== $mode ) {
+				Logger::warning( 'stock', $summary['message'] );
+			}
 			return $summary;
 		}
 
+		// The settings toggles control the hourly job only, never a manual push.
+		if ( 'scheduled' === $mode && ( ! Settings::is_enabled() || 'yes' !== Settings::get( 'stock_enabled' ) ) ) {
+			$summary['level']   = Logger::LEVEL_WARNING;
+			$summary['message'] = __( 'Scheduled stock sync is turned off.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+			return $summary;
+		}
+
+		if ( get_transient( self::LOCK ) ) {
+			$summary['level']   = Logger::LEVEL_WARNING;
+			$summary['message'] = __( 'A stock push is already running. Check the Sync log in a minute.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+			return $summary;
+		}
+
+		$budget = max( 5, (int) apply_filters( 'rau_tos_stock_time_budget', 25 ) );
+		set_transient( self::LOCK, 1, $budget + 120 );
+
+		try {
+			if ( 'manual' === $mode ) {
+				// A manual push always covers the whole catalogue from the top.
+				delete_option( self::CURSOR_OPTION );
+				Scheduler::clear_stock_batch();
+			}
+			return $this->push( $summary, $budget );
+		} finally {
+			delete_transient( self::LOCK );
+		}
+	}
+
+	/**
+	 * Push one time-boxed batch, continuing from the saved position.
+	 *
+	 * @param array $summary Summary skeleton.
+	 * @param int   $budget  Seconds this batch may spend on API calls.
+	 * @return array
+	 */
+	protected function push( array $summary, $budget ) {
 		$this->client->maybe_refresh_token();
 
 		$map = $this->sku_map();
 		if ( is_wp_error( $map ) ) {
-			$summary['message'] = $map->get_error_message();
+			$summary['level']   = Logger::LEVEL_ERROR;
+			$summary['message'] = sprintf(
+				/* translators: %s: error message */
+				__( 'Could not load your TikTok products: %s', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
+				$map->get_error_message()
+			);
+			Logger::error( 'stock', $summary['message'] );
 			return $summary;
 		}
 		if ( empty( $map ) ) {
-			$summary['message'] = __( 'No TikTok products found to match against.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+			$summary['level']   = Logger::LEVEL_WARNING;
+			$summary['message'] = __( 'No active TikTok products were found to match against. Only listings with the Live/Active status are synced.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+			Logger::warning( 'stock', $summary['message'] );
 			return $summary;
 		}
 
 		$rows      = $this->collect();
 		$warehouse = (string) Settings::get( 'warehouse_id' );
 		$grouped   = array();
+		$skipped   = array();
 
 		// Group SKUs by TikTok product so each product needs a single call.
 		foreach ( $rows as $row ) {
-			$sku = $row['sku'];
+			$sku = (string) $row['sku'];
 			if ( ! isset( $map[ $sku ] ) ) {
-				$summary['skipped']++;
+				$skipped[] = $sku;
 				continue;
 			}
-			$product_id = $map[ $sku ]['product_id'];
-			$grouped[ $product_id ][] = array(
+			$grouped[ (string) $map[ $sku ]['product_id'] ][] = array(
 				'id'           => $map[ $sku ]['sku_id'],
 				'quantity'     => $row['quantity'],
 				'warehouse_id' => $warehouse,
+				'sku'          => $sku,
 			);
 		}
 
-		$done = 0;
-		foreach ( $grouped as $product_id => $skus ) {
-			if ( $done >= self::MAX_PER_RUN ) {
+		$product_ids = array_keys( $grouped );
+		$total       = count( $product_ids );
+		$cursor      = (int) get_option( self::CURSOR_OPTION, 0 );
+		if ( $cursor < 0 || $cursor >= $total ) {
+			$cursor = 0;
+		}
+		$first_batch = ( 0 === $cursor );
+
+		$pushed  = array();
+		$failed  = array();
+		$started = microtime( true );
+		$i       = $cursor;
+
+		for ( ; $i < $total; $i++ ) {
+			// Always do at least one product, then respect the time budget.
+			if ( $i > $cursor && ( microtime( true ) - $started ) >= $budget ) {
 				break;
 			}
 
-			$result = $this->client->update_inventory( (string) $product_id, $skus );
-			$done  += count( $skus );
+			$skus   = $grouped[ $product_ids[ $i ] ];
+			$result = $this->client->update_inventory( (string) $product_ids[ $i ], $skus );
 
 			if ( is_wp_error( $result ) ) {
-				$summary['failed'] += count( $skus );
-				Logger::error(
-					'stock',
-					sprintf(
-						/* translators: 1: product id, 2: error */
-						__( 'Inventory update failed for TikTok product %1$s: %2$s', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
-						$product_id,
-						$result->get_error_message()
-					),
-					array( 'reference' => (string) $product_id )
-				);
+				foreach ( $skus as $sku ) {
+					$failed[] = $sku['sku'] . ' — ' . $result->get_error_message();
+				}
 				continue;
 			}
 
-			$summary['pushed'] += count( $skus );
+			$errors = $this->sku_errors( $result );
+			foreach ( $skus as $sku ) {
+				$id = (string) $sku['id'];
+				if ( isset( $errors[ $id ] ) || isset( $errors['*'] ) ) {
+					$failed[] = $sku['sku'] . ' — ' . ( isset( $errors[ $id ] ) ? $errors[ $id ] : $errors['*'] );
+				} else {
+					$pushed[] = $sku['sku'] . ' → ' . (int) $sku['quantity'];
+				}
+			}
 		}
 
+		$remaining_skus = 0;
+		for ( $j = $i; $j < $total; $j++ ) {
+			$remaining_skus += count( $grouped[ $product_ids[ $j ] ] );
+		}
+
+		if ( $i < $total ) {
+			update_option( self::CURSOR_OPTION, $i, false );
+			Scheduler::queue_stock_batch();
+		} else {
+			delete_option( self::CURSOR_OPTION );
+		}
 		Settings::update( array( 'last_stock_sync' => time() ) );
 
-		if ( $summary['pushed'] ) {
-			Logger::success(
-				'stock',
-				sprintf(
-					/* translators: 1: pushed, 2: skipped */
-					__( 'Pushed inventory for %1$d SKUs (%2$d skipped — no matching TikTok SKU).', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
-					$summary['pushed'],
-					$summary['skipped']
-				)
-			);
+		$summary['pushed']    = count( $pushed );
+		$summary['failed']    = count( $failed );
+		$summary['remaining'] = $remaining_skus;
+		if ( $first_batch ) {
+			$summary['skipped'] = count( $skipped );
+			$summary['no_sku']  = count( $this->no_sku );
 		}
 
+		if ( $summary['failed'] || ( 0 === $summary['pushed'] && 0 === $remaining_skus ) ) {
+			$summary['level'] = $summary['pushed'] ? Logger::LEVEL_WARNING : Logger::LEVEL_ERROR;
+		}
+		if ( 0 === $summary['failed'] && 0 === $summary['pushed'] && 0 === $total ) {
+			$summary['level'] = Logger::LEVEL_WARNING;
+		}
+
+		if ( $first_batch ) {
+			/* translators: 1: SKUs pushed, 2: SKUs failed */
+			$format = __( 'Stock push: %1$d SKUs pushed, %2$d failed.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+		} else {
+			/* translators: 1: SKUs pushed, 2: SKUs failed */
+			$format = __( 'Stock push (continued): %1$d SKUs pushed, %2$d failed.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+		}
+		$message = sprintf( $format, $summary['pushed'], $summary['failed'] );
+		if ( $first_batch ) {
+			$message .= ' ' . sprintf(
+				/* translators: 1: SKUs without a TikTok match, 2: products without a WooCommerce SKU */
+				__( '%1$d skipped (no matching TikTok seller SKU), %2$d products have no WooCommerce SKU.', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
+				$summary['skipped'],
+				$summary['no_sku']
+			);
+		}
+		if ( $remaining_skus ) {
+			$message .= ' ' . sprintf(
+				/* translators: %d: SKUs still to push */
+				__( '%d SKUs remaining — continuing in the background.', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
+				$remaining_skus
+			);
+		} elseif ( ! $first_batch ) {
+			$message .= ' ' . __( 'All SKUs have now been pushed.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+		}
+		$summary['message'] = $message;
+
+		$detail = array(
+			'pushed (SKU → quantity)' => $this->limit( $pushed ),
+			'failed'                  => $this->limit( $failed ),
+		);
+		if ( $first_batch ) {
+			$detail['skipped — no matching TikTok seller SKU'] = $this->limit( $skipped );
+			$detail['products without a WooCommerce SKU']     = $this->limit( $this->no_sku );
+		}
+		$detail['remaining SKUs'] = $remaining_skus;
+
+		Logger::log( $summary['level'], 'stock', $message, array( 'detail' => $detail ) );
+
 		return $summary;
+	}
+
+	/**
+	 * Per-SKU errors TikTok may report inside a successful response.
+	 *
+	 * @param mixed $result Response data.
+	 * @return array SKU ID => message ('*' = whole product).
+	 */
+	protected function sku_errors( $result ) {
+		$errors = array();
+		if ( ! is_array( $result ) || empty( $result['errors'] ) || ! is_array( $result['errors'] ) ) {
+			return $errors;
+		}
+		foreach ( $result['errors'] as $error ) {
+			if ( ! is_array( $error ) ) {
+				continue;
+			}
+			$message = ! empty( $error['message'] ) ? (string) $error['message'] : __( 'Rejected by TikTok Shop.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+			if ( isset( $error['code'] ) ) {
+				$message = sprintf( '%s (TikTok code %s)', $message, (string) $error['code'] );
+			}
+			$sku_id = '';
+			if ( isset( $error['detail']['sku_id'] ) ) {
+				$sku_id = (string) $error['detail']['sku_id'];
+			} elseif ( isset( $error['sku_id'] ) ) {
+				$sku_id = (string) $error['sku_id'];
+			}
+			$errors[ '' !== $sku_id ? $sku_id : '*' ] = $message;
+		}
+		return $errors;
+	}
+
+	/**
+	 * Cap a list for the log.
+	 *
+	 * @param array $list Items.
+	 * @return array
+	 */
+	protected function limit( array $list ) {
+		if ( count( $list ) <= self::LIST_LIMIT ) {
+			return array_values( $list );
+		}
+		$more   = count( $list ) - self::LIST_LIMIT;
+		$list   = array_slice( array_values( $list ), 0, self::LIST_LIMIT );
+		$list[] = sprintf(
+			/* translators: %d: number of further items */
+			__( '… and %d more', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
+			$more
+		);
+		return $list;
 	}
 
 	/**
@@ -253,6 +440,7 @@ class StockSync {
 	protected function row_for( $product ) {
 		$sku = $product->get_sku();
 		if ( ! $sku ) {
+			$this->no_sku[] = sprintf( '%s (#%d)', $product->get_name(), $product->get_id() );
 			return null;
 		}
 
@@ -282,5 +470,6 @@ class StockSync {
 	 */
 	public static function clear_map() {
 		delete_option( self::MAP_OPTION );
+		delete_option( self::CURSOR_OPTION );
 	}
 }

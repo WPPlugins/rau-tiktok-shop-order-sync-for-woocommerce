@@ -60,7 +60,8 @@ class Plugin {
 	 * @return void
 	 */
 	public function init() {
-		$this->maybe_upgrade();
+		// Create/upgrade the log table lazily — never during activation.
+		add_action( 'admin_init', array( $this, 'maybe_upgrade' ) );
 
 		$this->scheduler = new Scheduler();
 		$this->scheduler->hooks();
@@ -86,7 +87,7 @@ class Plugin {
 	 *
 	 * @return void
 	 */
-	protected function maybe_upgrade() {
+	public function maybe_upgrade() {
 		if ( RAU_TOS_VERSION !== get_option( 'rau_tos_db_version' ) ) {
 			Logger::install_table();
 		}
