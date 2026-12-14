@@ -40,7 +40,7 @@ class OrderImporter {
 	/**
 	 * Run an import pass.
 	 *
-	 * @param array $args max_pages.
+	 * @param array $args Optional. 'time_budget' (seconds) and 'max_pages' (0 = every page).
 	 * @return array
 	 */
 	public function run( array $args = array() ) {
@@ -68,8 +68,25 @@ class OrderImporter {
 
 		$status     = Settings::get( 'import_status_filter', 'AWAITING_SHIPMENT' );
 		$page_token = '';
-		$max_pages  = isset( $args['max_pages'] ) ? (int) $args['max_pages'] : 4;
 		$page       = 0;
+		$more       = false;
+		$seen       = array();
+		$started    = microtime( true );
+
+		// Every page of the look-back window is read. A run is time-boxed instead of capped at
+		// a number of pages: orders that are already in WooCommerce take almost no time, so a
+		// run that stops early is carried on by the next one. This is a safeguard for PHP
+		// execution time and TikTok's rate limits, not a restriction on what is imported.
+		$max_pages = isset( $args['max_pages'] ) ? max( 0, (int) $args['max_pages'] ) : 0;
+
+		/**
+		 * Seconds one order sync may run before it leaves the rest to the next sync.
+		 *
+		 * @since 1.0.4
+		 * @param int $seconds Default 40.
+		 */
+		$budget = isset( $args['time_budget'] ) ? (int) $args['time_budget'] : (int) apply_filters( 'rau_tos_order_time_budget', 40 );
+		$budget = max( 5, $budget );
 
 		do {
 			$search = $this->client->search_orders(
@@ -127,9 +144,24 @@ class OrderImporter {
 				}
 			}
 
-			$page_token = $search['next'];
+			$page_token = isset( $search['next'] ) ? (string) $search['next'] : '';
 			++$page;
-		} while ( $page_token && $page < $max_pages );
+
+			// No further page, or a token TikTok has already handed out: everything is read.
+			if ( '' === $page_token || isset( $seen[ $page_token ] ) ) {
+				break;
+			}
+			$seen[ $page_token ] = true;
+
+			if ( ( $max_pages > 0 && $page >= $max_pages ) || ( microtime( true ) - $started ) >= $budget ) {
+				$more = true;
+				break;
+			}
+		} while ( true );
+
+		if ( $more && '' === $summary['message'] ) {
+			$summary['message'] = __( 'More orders are waiting on TikTok Shop; the next sync carries on with them.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
+		}
 
 		Settings::update( array( 'last_order_sync' => time() ) );
 

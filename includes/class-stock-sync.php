@@ -45,6 +45,15 @@ class StockSync {
 	protected $no_sku = array();
 
 	/**
+	 * True when the last sku_map() call stopped before the whole TikTok
+	 * catalogue had been read. The next call carries on from the saved position.
+	 *
+	 * @since 1.0.4
+	 * @var bool
+	 */
+	protected $map_incomplete = false;
+
+	/**
 	 * Constructor.
 	 *
 	 * @param ApiClient|null $client Client.
@@ -127,6 +136,19 @@ class StockSync {
 				$map->get_error_message()
 			);
 			Logger::error( 'stock', $summary['message'] );
+			return $summary;
+		}
+		if ( $this->map_incomplete ) {
+			// A large catalogue is read over several batches. Nothing is pushed until the map is
+			// complete, so no SKU is reported as unmatched only because it has not been read yet.
+			$this->queue_next_batch();
+			$summary['level']   = Logger::LEVEL_INFO;
+			$summary['message'] = sprintf(
+				/* translators: %d: number of TikTok SKUs read so far */
+				__( 'Reading your TikTok Shop catalogue: %d SKUs so far. The stock push starts in the background as soon as the catalogue has been read.', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
+				count( $map )
+			);
+			Logger::info( 'stock', $summary['message'] );
 			return $summary;
 		}
 		if ( empty( $map ) ) {
@@ -319,21 +341,55 @@ class StockSync {
 	/**
 	 * Build (and cache) the seller SKU → TikTok product/SKU ID map.
 	 *
+	 * The whole catalogue is read, however many products it has. Reading is
+	 * time-boxed rather than capped: when the time budget runs out the position
+	 * is saved, $this->map_incomplete is set, and the next call carries on from
+	 * there. The budget is a safeguard for PHP execution time and TikTok's rate
+	 * limits, not a restriction on what the plugin syncs.
+	 *
 	 * @param bool $force Rebuild even when cached.
 	 * @return array|\WP_Error
 	 */
 	public function sku_map( $force = false ) {
+		$this->map_incomplete = false;
+
 		$cached = get_option( $this->map_option(), array() );
-		if ( ! $force && is_array( $cached ) && ! empty( $cached['map'] ) && isset( $cached['built_at'] )
-			&& ( time() - (int) $cached['built_at'] ) < DAY_IN_SECONDS ) {
+		if ( ! is_array( $cached ) ) {
+			$cached = array();
+		}
+		$age = isset( $cached['built_at'] ) ? time() - (int) $cached['built_at'] : DAY_IN_SECONDS;
+
+		// A finished map is reused for a day. Maps saved before 1.0.4 have no 'next' key and
+		// may be cut short, so they are rebuilt.
+		if ( ! $force && ! empty( $cached['map'] ) && array_key_exists( 'next', $cached ) && '' === (string) $cached['next']
+			&& $age < DAY_IN_SECONDS ) {
 			return $cached['map'];
 		}
 
 		$map        = array();
 		$page_token = '';
-		$pages      = 0;
+		$resumed    = false;
 
-		do {
+		// Carry on from where an earlier call stopped.
+		if ( ! $force && ! empty( $cached['next'] ) && isset( $cached['map'] ) && is_array( $cached['map'] ) && $age < HOUR_IN_SECONDS ) {
+			$map        = $cached['map'];
+			$page_token = (string) $cached['next'];
+			$resumed    = true;
+		}
+
+		/**
+		 * Seconds one call may spend reading the TikTok catalogue before it
+		 * saves its position and hands over to the next batch.
+		 *
+		 * @since 1.0.4
+		 * @param int $seconds Default 20.
+		 */
+		$budget   = max( 5, (int) apply_filters( 'rau_tos_sku_map_time_budget', 20 ) );
+		$started  = microtime( true );
+		$requests = 0;
+		$seen     = array();
+
+		while ( true ) {
 			$result = $this->client->search_products(
 				array(
 					'page_size'  => 50,
@@ -341,8 +397,15 @@ class StockSync {
 				)
 			);
 			if ( is_wp_error( $result ) ) {
+				if ( $resumed && 0 === $requests ) {
+					// The saved position is no longer accepted: start again next time.
+					delete_option( $this->map_option() );
+				} elseif ( $requests > 0 && '' !== $page_token ) {
+					$this->save_map( $map, $page_token );
+				}
 				return $result;
 			}
+			++$requests;
 
 			foreach ( $result['products'] as $product ) {
 				$product_id = isset( $product['id'] ) ? (string) $product['id'] : '';
@@ -359,20 +422,45 @@ class StockSync {
 				}
 			}
 
-			$page_token = $result['next'];
-			++$pages;
-		} while ( $page_token && $pages < 20 );
+			$page_token = isset( $result['next'] ) ? (string) $result['next'] : '';
 
+			// No further page: the catalogue has been read in full. An empty page or a token
+			// TikTok has already handed out ends the loop too, so it can never run forever.
+			if ( '' === $page_token || empty( $result['products'] ) || isset( $seen[ $page_token ] ) ) {
+				$page_token = '';
+				break;
+			}
+			$seen[ $page_token ] = true;
+
+			if ( ( microtime( true ) - $started ) >= $budget ) {
+				break;
+			}
+		}
+
+		$this->save_map( $map, $page_token );
+		$this->map_incomplete = ( '' !== $page_token );
+
+		return $map;
+	}
+
+	/**
+	 * Store the SKU map with the position reading has reached.
+	 *
+	 * @since 1.0.4
+	 * @param array  $map  Seller SKU => TikTok IDs.
+	 * @param string $next Page token to continue from; empty when the map is complete.
+	 * @return void
+	 */
+	protected function save_map( array $map, $next ) {
 		update_option(
 			$this->map_option(),
 			array(
 				'map'      => $map,
 				'built_at' => time(),
+				'next'     => (string) $next,
 			),
 			false
 		);
-
-		return $map;
 	}
 
 	/**

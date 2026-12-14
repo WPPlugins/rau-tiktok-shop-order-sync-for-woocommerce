@@ -238,7 +238,7 @@ class Admin {
 
 			case 'sync_orders':
 				$importer = new OrderImporter();
-				$summary  = $importer->run( array( 'max_pages' => 2 ) );
+				$summary  = $importer->run( array( 'time_budget' => 20 ) );
 				$this->redirect(
 					'synced',
 					sprintf(

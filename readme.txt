@@ -4,7 +4,7 @@ Tags: tiktok shop, tiktok, order sync, inventory sync, marketplace integration
 Requires at least: 5.8
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.3
+Stable tag: 1.0.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -181,6 +181,11 @@ Uninstalling removes the plugin's settings, its cached SKU map and its sync log 
 
 == Changelog ==
 
+= 1.0.4 =
+* Fix: stock sync now reads your whole TikTok Shop catalogue. The SKU map used to stop after the first 1,000 TikTok products, so SKUs beyond that were reported as unmatched and never received stock. Large catalogues are read over several background batches, and the push starts once the catalogue has been read.
+* Improved: order import now reads every order in your look-back window instead of stopping after the newest 200 (100 for "Sync orders now"). Each sync is time-boxed, and the next one carries on where it stopped.
+* Developer: new filters `rau_tos_sku_map_time_budget` and `rau_tos_order_time_budget`.
+
 = 1.0.3 =
 * Fix: on stores that use WooCommerce's legacy order storage (HPOS turned off), new TikTok orders were not imported, and the status of the store's most recent order could be changed instead. The TikTok order lookup now works with both order storage types and never returns an unrelated order.
 * Developer: new hooks so add-ons can extend the plugin — `rau_tos_admin_tabs`, `rau_tos_render_tab_{$slug}`, `rau_tos_order_metabox_after`, `rau_tos_client_for_order`, `rau_tos_order_shipped`, `rau_tos_match_product`, `rau_tos_status_for` and `rau_tos_pre_oauth_callback`.
@@ -203,6 +208,9 @@ Uninstalling removes the plugin's settings, its cached SKU map and its sync log 
 * Initial release: verified TikTok Shop request signing, OAuth token handling with auto-refresh, order import with status mapping, package shipping with tracking, shipping label retrieval, SKU-mapped stock push, sync log, status screen, dashboard widget, HPOS support.
 
 == Upgrade Notice ==
+
+= 1.0.4 =
+Stock sync now covers TikTok Shop catalogues of any size, and order import reads every order in your look-back window.
 
 = 1.0.3 =
 Important fix for stores with HPOS turned off: TikTok orders now import correctly. Also adds developer hooks for add-ons.
