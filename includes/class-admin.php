@@ -329,6 +329,23 @@ class Admin {
 		$state = isset( $_GET['state'] ) ? sanitize_text_field( wp_unslash( $_GET['state'] ) ) : '';
 		// phpcs:enable WordPress.Security.NonceVerification
 
+		/**
+		 * Short-circuit the OAuth callback.
+		 *
+		 * TikTok allows one redirect URL per app, so an extension that
+		 * authorises additional seller accounts receives its callback here.
+		 * Return true when the callback was handled (the extension redirects).
+		 *
+		 * @since 1.0.3
+		 *
+		 * @param bool   $handled Handled already?
+		 * @param string $code    Authorisation code.
+		 * @param string $state   State value.
+		 */
+		if ( true === apply_filters( 'rau_tos_pre_oauth_callback', false, $code, $state ) ) {
+			exit;
+		}
+
 		if ( ! $state || ! wp_verify_nonce( $state, 'rau_tos_oauth' ) ) {
 			$this->redirect( 'oauth_failed', __( 'The authorisation response could not be verified. Please try again.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) );
 		}
@@ -419,12 +436,28 @@ class Admin {
 		echo '<h1>' . esc_html__( 'TikTok Shop Order Sync', 'rau-tiktok-shop-order-sync-for-woocommerce' ) . '</h1>';
 		$this->notices();
 
-		echo '<h2 class="nav-tab-wrapper">';
-		foreach ( array(
+		$core_tabs = array(
 			'settings' => __( 'Settings', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
 			'logs'     => __( 'Sync log', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
 			'status'   => __( 'Status', 'rau-tiktok-shop-order-sync-for-woocommerce' ),
-		) as $slug => $label ) {
+		);
+
+		/**
+		 * Filter the tabs on the TikTok Shop Sync screen.
+		 *
+		 * Extra tabs are rendered through the `rau_tos_render_tab_{$slug}` action.
+		 *
+		 * @since 1.0.3
+		 *
+		 * @param array $tabs Slug => label.
+		 */
+		$tabs = apply_filters( 'rau_tos_admin_tabs', $core_tabs );
+		if ( ! is_array( $tabs ) || ! isset( $tabs[ $tab ] ) ) {
+			$tab = 'settings';
+		}
+
+		echo '<h2 class="nav-tab-wrapper">';
+		foreach ( (array) $tabs as $slug => $label ) {
 			printf(
 				'<a href="%s" class="nav-tab %s">%s</a>',
 				esc_url( add_query_arg( array( 'page' => self::PAGE, 'tab' => $slug ), admin_url( 'admin.php' ) ) ),
@@ -438,8 +471,17 @@ class Admin {
 			$this->render_logs();
 		} elseif ( 'status' === $tab ) {
 			$this->render_status( $s );
-		} else {
+		} elseif ( 'settings' === $tab || isset( $core_tabs[ $tab ] ) ) {
 			$this->render_settings( $s );
+		} else {
+			/**
+			 * Render an extension tab.
+			 *
+			 * @since 1.0.3
+			 *
+			 * @param array $s Settings.
+			 */
+			do_action( 'rau_tos_render_tab_' . $tab, $s );
 		}
 		echo '</div>';
 	}
@@ -928,6 +970,14 @@ class Admin {
 			<p><a href="<?php echo esc_url( $label ); ?>" target="_blank" rel="noopener noreferrer"><?php esc_html_e( 'Open last label', 'rau-tiktok-shop-order-sync-for-woocommerce' ); ?></a></p>
 		<?php endif; ?>
 		<?php
+		/**
+		 * Fires at the end of the TikTok Shop order box.
+		 *
+		 * @since 1.0.3
+		 *
+		 * @param \WC_Order $order Order.
+		 */
+		do_action( 'rau_tos_order_metabox_after', $order );
 	}
 
 	/**

@@ -71,7 +71,7 @@ class StockSync {
 			'level'     => Logger::LEVEL_SUCCESS,
 		);
 
-		if ( ! Settings::is_ready() ) {
+		if ( ! $this->is_ready() ) {
 			$summary['level']   = Logger::LEVEL_WARNING;
 			$summary['message'] = __( 'Connect your TikTok Shop first.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
 			if ( 'scheduled' !== $mode ) {
@@ -81,30 +81,30 @@ class StockSync {
 		}
 
 		// The settings toggles control the hourly job only, never a manual push.
-		if ( 'scheduled' === $mode && ( ! Settings::is_enabled() || 'yes' !== Settings::get( 'stock_enabled' ) ) ) {
+		if ( 'scheduled' === $mode && ! $this->schedule_enabled() ) {
 			$summary['level']   = Logger::LEVEL_WARNING;
 			$summary['message'] = __( 'Scheduled stock sync is turned off.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
 			return $summary;
 		}
 
-		if ( get_transient( self::LOCK ) ) {
+		if ( get_transient( $this->lock_key() ) ) {
 			$summary['level']   = Logger::LEVEL_WARNING;
 			$summary['message'] = __( 'A stock push is already running. Check the Sync log in a minute.', 'rau-tiktok-shop-order-sync-for-woocommerce' );
 			return $summary;
 		}
 
 		$budget = max( 5, (int) apply_filters( 'rau_tos_stock_time_budget', 25 ) );
-		set_transient( self::LOCK, 1, $budget + 120 );
+		set_transient( $this->lock_key(), 1, $budget + 120 );
 
 		try {
 			if ( 'manual' === $mode ) {
 				// A manual push always covers the whole catalogue from the top.
-				delete_option( self::CURSOR_OPTION );
-				Scheduler::clear_stock_batch();
+				delete_option( $this->cursor_option() );
+				$this->clear_batches();
 			}
 			return $this->push( $summary, $budget );
 		} finally {
-			delete_transient( self::LOCK );
+			delete_transient( $this->lock_key() );
 		}
 	}
 
@@ -137,7 +137,7 @@ class StockSync {
 		}
 
 		$rows      = $this->collect();
-		$warehouse = (string) Settings::get( 'warehouse_id' );
+		$warehouse = $this->warehouse_id();
 		$grouped   = array();
 		$skipped   = array();
 
@@ -158,7 +158,7 @@ class StockSync {
 
 		$product_ids = array_keys( $grouped );
 		$total       = count( $product_ids );
-		$cursor      = (int) get_option( self::CURSOR_OPTION, 0 );
+		$cursor      = (int) get_option( $this->cursor_option(), 0 );
 		if ( $cursor < 0 || $cursor >= $total ) {
 			$cursor = 0;
 		}
@@ -202,12 +202,12 @@ class StockSync {
 		}
 
 		if ( $i < $total ) {
-			update_option( self::CURSOR_OPTION, $i, false );
-			Scheduler::queue_stock_batch();
+			update_option( $this->cursor_option(), $i, false );
+			$this->queue_next_batch();
 		} else {
-			delete_option( self::CURSOR_OPTION );
+			delete_option( $this->cursor_option() );
 		}
-		Settings::update( array( 'last_stock_sync' => time() ) );
+		$this->mark_synced();
 
 		$summary['pushed']    = count( $pushed );
 		$summary['failed']    = count( $failed );
@@ -323,7 +323,7 @@ class StockSync {
 	 * @return array|\WP_Error
 	 */
 	public function sku_map( $force = false ) {
-		$cached = get_option( self::MAP_OPTION, array() );
+		$cached = get_option( $this->map_option(), array() );
 		if ( ! $force && is_array( $cached ) && ! empty( $cached['map'] ) && isset( $cached['built_at'] )
 			&& ( time() - (int) $cached['built_at'] ) < DAY_IN_SECONDS ) {
 			return $cached['map'];
@@ -364,7 +364,7 @@ class StockSync {
 		} while ( $page_token && $pages < 20 );
 
 		update_option(
-			self::MAP_OPTION,
+			$this->map_option(),
 			array(
 				'map'      => $map,
 				'built_at' => time(),
@@ -461,6 +461,100 @@ class StockSync {
 			'sku'      => (string) $sku,
 			'quantity' => $qty,
 		);
+	}
+
+	/* ---------------------------------------------------------------------
+	 * Context (overridable by extensions that sync more than one shop)
+	 * ------------------------------------------------------------------ */
+
+	/**
+	 * Is the shop connected and selected?
+	 *
+	 * @since 1.0.3
+	 * @return bool
+	 */
+	protected function is_ready() {
+		return Settings::is_ready();
+	}
+
+	/**
+	 * Option holding the cached SKU map.
+	 *
+	 * @since 1.0.3
+	 * @return string
+	 */
+	protected function map_option() {
+		return self::MAP_OPTION;
+	}
+
+	/**
+	 * Option holding the batch position.
+	 *
+	 * @since 1.0.3
+	 * @return string
+	 */
+	protected function cursor_option() {
+		return self::CURSOR_OPTION;
+	}
+
+	/**
+	 * Transient used as the run lock.
+	 *
+	 * @since 1.0.3
+	 * @return string
+	 */
+	protected function lock_key() {
+		return self::LOCK;
+	}
+
+	/**
+	 * Is the scheduled stock push switched on?
+	 *
+	 * @since 1.0.3
+	 * @return bool
+	 */
+	protected function schedule_enabled() {
+		return Settings::is_enabled() && 'yes' === Settings::get( 'stock_enabled' );
+	}
+
+	/**
+	 * TikTok warehouse ID to push stock to ('' = default warehouse).
+	 *
+	 * @since 1.0.3
+	 * @return string
+	 */
+	protected function warehouse_id() {
+		return (string) Settings::get( 'warehouse_id' );
+	}
+
+	/**
+	 * Queue the follow-up batch.
+	 *
+	 * @since 1.0.3
+	 * @return void
+	 */
+	protected function queue_next_batch() {
+		Scheduler::queue_stock_batch();
+	}
+
+	/**
+	 * Drop queued follow-up batches.
+	 *
+	 * @since 1.0.3
+	 * @return void
+	 */
+	protected function clear_batches() {
+		Scheduler::clear_stock_batch();
+	}
+
+	/**
+	 * Record the time of the last push.
+	 *
+	 * @since 1.0.3
+	 * @return void
+	 */
+	protected function mark_synced() {
+		Settings::update( array( 'last_stock_sync' => time() ) );
 	}
 
 	/**

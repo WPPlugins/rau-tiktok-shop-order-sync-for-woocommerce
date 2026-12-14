@@ -2,17 +2,17 @@
 Contributors: rajaamanullah
 Tags: tiktok shop, tiktok, order sync, inventory sync, marketplace integration
 Requires at least: 5.8
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.2
+Stable tag: 1.0.3
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Import TikTok Shop orders into WooCommerce as native orders, mark packages shipped, open TikTok shipping labels, and push stock back.
+TikTok Shop WooCommerce integration: import TikTok Shop orders into WooCommerce, mark packages shipped with tracking, and sync stock to TikTok.
 
 == Description ==
 
-Selling on **TikTok Shop** and running a **WooCommerce** store shouldn't mean working in two dashboards. [RAU TikTok Shop Order Sync for WooCommerce](https://rajaamanullah.com/product/tiktok-shop-orders-sync-for-woocommerce/) brings TikTok Shop orders into WooCommerce as native orders and lets you complete fulfilment without leaving wp-admin.
+Selling on **TikTok Shop** and running a **WooCommerce** store shouldn't mean working in two dashboards. [RAU TikTok Shop Order Sync for WooCommerce](https://rajaamanullah.com/product/tiktok-shop-orders-sync-for-woocommerce/) is a free TikTok Shop WooCommerce integration: it brings TikTok Shop orders into WooCommerce as native orders and lets you complete fulfilment without leaving wp-admin.
 
 Orders-first and deliberately lightweight — it syncs orders, shipments and stock, and leaves listing and content management to TikTok Seller Center.
 
@@ -22,14 +22,29 @@ This plugin removes both directions of that copying. TikTok orders land in WooCo
 
 It talks to the TikTok Shop Open API directly using your own app credentials, so nothing is proxied through a third-party service and no data passes through anyone else's servers. Your App Secret and tokens are stored encrypted, never written to the log, and customer data only ever travels from TikTok into your store — never back out.
 
-= What it does =
+= Import TikTok Shop orders into WooCommerce =
 
-* **Imports TikTok Shop orders** as native WooCommerce orders every 15 minutes — line items matched by seller SKU, recipient address, shipping fees and seller discounts.
+* **Automatic order import every 15 minutes** — each TikTok Shop order becomes a native WooCommerce order with line items, the recipient address, shipping fees and seller discounts. A **Sync orders now** button is there when you don't want to wait.
+* **Products matched by seller SKU** — your WooCommerce SKU is matched to the seller SKU on the TikTok listing. Unmatched lines are still imported as placeholder items with a warning note on the order, so an order never fails to arrive because of one wrong SKU.
+* **No duplicate orders** — imports are keyed on the TikTok order ID, so a repeat sync updates the order instead of creating a second copy.
 * **Follows TikTok statuses** — awaiting shipment, in transit, delivered, completed and cancelled map to the WooCommerce statuses you choose, and existing orders are updated as the status changes.
-* **Marks packages shipped** on TikTok with your tracking number when an order reaches the status you pick — and reads tracking already entered by popular shipment-tracking plugins.
-* **Opens the TikTok shipping label** for an order straight from the order screen.
-* **Pushes stock** from WooCommerce to TikTok hourly, matched by seller SKU, with a filterable safety buffer.
-* **Full sync log** with raw API detail, a status screen and a dashboard widget.
+
+= Ship from WooCommerce, update TikTok Shop automatically =
+
+* **Marks packages shipped on TikTok** with your tracking number when a WooCommerce order reaches the status you pick.
+* **Works with shipment-tracking plugins** — tracking numbers already entered by popular shipment-tracking plugins are picked up, so there is nothing to type twice.
+* **TikTok shipping labels from the order screen** — once a package is shipped, a button on the WooCommerce order opens its TikTok shipping label, so you don't go back to Seller Center to print.
+
+= Sync WooCommerce stock to TikTok Shop =
+
+* **Hourly stock push** from WooCommerce to TikTok Shop, matched by seller SKU, so a unit sold in your store reduces what TikTok can sell.
+* **Safety buffer** — hold a few units back from TikTok with the `rau_tos_stock_buffer` filter, so you don't oversell your last one while the sync catches up.
+* **Every SKU accounted for** — each stock push writes a log entry listing the SKUs pushed, skipped or failed.
+
+= See what happened =
+
+* **Sync log** with raw API detail for troubleshooting.
+* **Status screen** and a **dashboard widget**, so problems are visible without opening the settings.
 
 = Built properly =
 
@@ -40,6 +55,19 @@ It talks to the TikTok Shop Open API directly using your own app credentials, so
 * Rate-limit aware with backoff; Action Scheduler when available, WP-Cron otherwise.
 * App Secret and tokens are stored encrypted and never written to the log.
 * Translation-ready.
+
+= Who it is for =
+
+* WooCommerce stores that also sell on TikTok Shop and fulfil both from the same stock.
+* Sellers who want TikTok Shop orders, shipments and stock in WooCommerce without a multichannel subscription.
+* Stores that already run labels, invoices and reports from WooCommerce and want TikTok Shop orders to follow the same workflow.
+* Developers and agencies who need a clean TikTok Shop Open API integration to build on.
+
+= Also from the same developer =
+
+* [RAU Mirakl Order Sync for WooCommerce](https://wordpress.org/plugins/rau-mirakl-order-sync-for-woocommerce/) — import orders from marketplaces built on Mirakl, accept them, and send tracking back.
+* [RAU Allegro Order Sync for WooCommerce](https://wordpress.org/plugins/rau-allegro-order-sync-for-woocommerce/) — import Allegro orders, send tracking numbers and sync stock to your Allegro offers.
+* [RAU Order Sync with bol.com for WooCommerce](https://wordpress.org/plugins/order-sync-with-bol-com-for-woocommerce/) — import bol orders, create shipments with tracking and push stock to your bol offers.
 
 = Documentation and support =
 
@@ -147,12 +175,16 @@ Uninstalling removes the plugin's settings, its cached SKU map and its sync log 
 
 == Screenshots ==
 
-1. Settings — App Key, App Secret and Service ID, with the callback URL to paste into Partner Center.
-2. Connected shop and sync controls, with order status mapping.
-3. Imported TikTok Shop orders sitting in the normal WooCommerce orders list.
-4. The sync log, with raw API detail for troubleshooting.
+1. A TikTok Shop order in WooCommerce — the TikTok Shop box shows the TikTok order ID and status, the tracking number and the Shipping label button.
+2. Settings — App Key, App Secret and Service ID, with the callback URL to paste into Partner Center, and the order import options.
+3. The sync log — imported orders, shipments and stock pushes, filterable by level.
 
 == Changelog ==
+
+= 1.0.3 =
+* Fix: on stores that use WooCommerce's legacy order storage (HPOS turned off), new TikTok orders were not imported, and the status of the store's most recent order could be changed instead. The TikTok order lookup now works with both order storage types and never returns an unrelated order.
+* Developer: new hooks so add-ons can extend the plugin — `rau_tos_admin_tabs`, `rau_tos_render_tab_{$slug}`, `rau_tos_order_metabox_after`, `rau_tos_client_for_order`, `rau_tos_order_shipped`, `rau_tos_match_product`, `rau_tos_status_for` and `rau_tos_pre_oauth_callback`.
+* Developer: the stock sync class can now be extended to push stock to more than one shop.
 
 = 1.0.2 =
 * Fix: stock push stopped after the first 150 SKUs on every run, so larger catalogues never synced completely. Every matched SKU is now pushed; big catalogues are processed in background batches that continue where the last one stopped.
@@ -171,6 +203,9 @@ Uninstalling removes the plugin's settings, its cached SKU map and its sync log 
 * Initial release: verified TikTok Shop request signing, OAuth token handling with auto-refresh, order import with status mapping, package shipping with tracking, shipping label retrieval, SKU-mapped stock push, sync log, status screen, dashboard widget, HPOS support.
 
 == Upgrade Notice ==
+
+= 1.0.3 =
+Important fix for stores with HPOS turned off: TikTok orders now import correctly. Also adds developer hooks for add-ons.
 
 = 1.0.2 =
 Stock sync now pushes every matched SKU (no more 150-SKU stop) and logs each SKU pushed, skipped or failed.

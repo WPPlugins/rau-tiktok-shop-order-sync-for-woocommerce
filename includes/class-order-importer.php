@@ -202,6 +202,17 @@ class OrderImporter {
 				$price = isset( $line['sale_price'] ) ? (float) $line['sale_price'] : 0.0;
 
 				$product_id = $sku ? wc_get_product_id_by_sku( $sku ) : 0;
+
+				/**
+				 * Filter the WooCommerce product matched to a TikTok line item.
+				 *
+				 * @since 1.0.3
+				 *
+				 * @param int   $product_id Matched product/variation ID (0 = none).
+				 * @param array $line       TikTok line item.
+				 * @param array $t          TikTok order payload.
+				 */
+				$product_id = (int) apply_filters( 'rau_tos_match_product', $product_id, $line, $t );
 				$product    = $product_id ? wc_get_product( $product_id ) : null;
 
 				$item = new \WC_Order_Item_Product();
@@ -375,16 +386,29 @@ class OrderImporter {
 	protected function status_for( $status ) {
 		switch ( strtoupper( (string) $status ) ) {
 			case 'CANCELLED':
-				return Settings::get( 'order_status_cancelled', 'cancelled' );
+				$target = Settings::get( 'order_status_cancelled', 'cancelled' );
+				break;
 			case 'DELIVERED':
 			case 'COMPLETED':
-				return Settings::get( 'order_status_delivered', 'completed' );
+				$target = Settings::get( 'order_status_delivered', 'completed' );
+				break;
 			case 'IN_TRANSIT':
 			case 'AWAITING_COLLECTION':
-				return Settings::get( 'order_status_shipped', 'completed' );
+				$target = Settings::get( 'order_status_shipped', 'completed' );
+				break;
 			default:
-				return Settings::get( 'order_status_new', 'processing' );
+				$target = Settings::get( 'order_status_new', 'processing' );
 		}
+
+		/**
+		 * Filter the WooCommerce status used for a TikTok order status.
+		 *
+		 * @since 1.0.3
+		 *
+		 * @param string $target WooCommerce status (without the wc- prefix).
+		 * @param string $status TikTok order status.
+		 */
+		return (string) apply_filters( 'rau_tos_status_for', $target, (string) $status );
 	}
 
 	/**
@@ -457,27 +481,46 @@ class OrderImporter {
 	}
 
 	/**
-	 * Find an imported order (HPOS-safe).
+	 * Find an imported order.
+	 *
+	 * Works with both order storage types: HPOS reads `meta_query`, while
+	 * the legacy posts storage ignores `meta_query` in wc_get_orders() and
+	 * only honours the `meta_key` / `meta_value` shorthand. Both are passed,
+	 * and the match is double-checked so an unrelated order is never returned.
 	 *
 	 * @param string $tiktok_order_id TikTok order ID.
 	 * @return \WC_Order|null
 	 */
 	public static function find_order( $tiktok_order_id ) {
+		$tiktok_order_id = (string) $tiktok_order_id;
+		if ( '' === $tiktok_order_id ) {
+			return null;
+		}
+
 		$orders = wc_get_orders(
 			array(
 				'limit'      => 1,
 				'status'     => 'any',
+				'type'       => 'shop_order',
 				'return'     => 'objects',
+				'meta_key'   => self::META_ORDER_ID, // phpcs:ignore WordPress.DB.SlowDBQuery
+				'meta_value' => $tiktok_order_id, // phpcs:ignore WordPress.DB.SlowDBQuery
 				'meta_query' => array( // phpcs:ignore WordPress.DB.SlowDBQuery
 					array(
 						'key'     => self::META_ORDER_ID,
-						'value'   => (string) $tiktok_order_id,
+						'value'   => $tiktok_order_id,
 						'compare' => '=',
 					),
 				),
 			)
 		);
-		return ! empty( $orders ) ? $orders[0] : null;
+
+		foreach ( $orders as $order ) {
+			if ( $order instanceof \WC_Order && (string) $order->get_meta( self::META_ORDER_ID ) === $tiktok_order_id ) {
+				return $order;
+			}
+		}
+		return null;
 	}
 
 }

@@ -58,6 +58,27 @@ class Fulfillment {
 	}
 
 	/**
+	 * API client to use for an order.
+	 *
+	 * @param \WC_Order $order Order.
+	 * @return ApiClient
+	 */
+	protected function client_for( $order ) {
+		/**
+		 * Filter the API client used for an order's fulfilment calls.
+		 *
+		 * Lets an extension route an order to the shop it was imported from.
+		 *
+		 * @since 1.0.3
+		 *
+		 * @param ApiClient $client Default client.
+		 * @param \WC_Order $order  Order.
+		 */
+		$client = apply_filters( 'rau_tos_client_for_order', $this->client, $order );
+		return $client instanceof ApiClient ? $client : $this->client;
+	}
+
+	/**
 	 * Fetch and cache the packages belonging to an order.
 	 *
 	 * @param \WC_Order $order Order.
@@ -75,7 +96,7 @@ class Fulfillment {
 			return new \WP_Error( 'rau_tos_not_tiktok', __( 'This is not a TikTok Shop order.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) );
 		}
 
-		$packages = $this->client->get_order_packages( $tt_id );
+		$packages = $this->client_for( $order )->get_order_packages( $tt_id );
 		if ( is_wp_error( $packages ) ) {
 			return $packages;
 		}
@@ -128,9 +149,10 @@ class Fulfillment {
 			$tracking = $this->sniff_tracking( $order );
 		}
 
+		$client = $this->client_for( $order );
 		$errors = array();
 		foreach ( $packages as $package_id ) {
-			$result = $this->client->ship_package( $package_id, $tracking, $provider );
+			$result = $client->ship_package( $package_id, $tracking, $provider );
 			if ( is_wp_error( $result ) ) {
 				$errors[] = $result->get_error_message();
 			}
@@ -174,6 +196,17 @@ class Fulfillment {
 			)
 		);
 
+		/**
+		 * Fires after an order's packages are marked shipped on TikTok Shop.
+		 *
+		 * @since 1.0.3
+		 *
+		 * @param \WC_Order $order    Order.
+		 * @param string    $tracking Tracking number ('' when none).
+		 * @param array     $packages TikTok package IDs.
+		 */
+		do_action( 'rau_tos_order_shipped', $order, $tracking, $packages );
+
 		return true;
 	}
 
@@ -200,7 +233,7 @@ class Fulfillment {
 			return new \WP_Error( 'rau_tos_no_packages', __( 'TikTok Shop has not created a package for this order yet.', 'rau-tiktok-shop-order-sync-for-woocommerce' ) );
 		}
 
-		$doc = $this->client->get_shipping_document( $packages[0], 'SHIPPING_LABEL' );
+		$doc = $this->client_for( $order )->get_shipping_document( $packages[0], 'SHIPPING_LABEL' );
 		if ( is_wp_error( $doc ) ) {
 			Logger::error(
 				'documents',

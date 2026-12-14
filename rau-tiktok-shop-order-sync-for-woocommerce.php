@@ -3,7 +3,7 @@
  * Plugin Name:       RAU TikTok Shop Order Sync for WooCommerce
  * Plugin URI:        https://rajaamanullah.com/product/tiktok-orders-sync/
  * Description:       Import TikTok Shop orders into WooCommerce as native orders, ship packages with tracking, download TikTok shipping labels, and push stock back.
- * Version:           1.0.2
+ * Version:           1.0.3
  * Author:            Raja Aman Ullah
  * Author URI:        https://rajaamanullah.com/
  * License:           GPL-2.0-or-later
@@ -23,7 +23,7 @@ defined( 'ABSPATH' ) || exit;
 /* -----------------------------------------------------------------------------
  * Constants
  * -------------------------------------------------------------------------- */
-define( 'RAU_TOS_VERSION', '1.0.2' );
+define( 'RAU_TOS_VERSION', '1.0.3' );
 define( 'RAU_TOS_FILE', __FILE__ );
 define( 'RAU_TOS_DIR', plugin_dir_path( __FILE__ ) );
 define( 'RAU_TOS_URL', plugin_dir_url( __FILE__ ) );
